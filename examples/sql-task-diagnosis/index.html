@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>SQL 任务失败诊断原型</title>
+<style>
+body{font-family:system-ui,"Microsoft YaHei",sans-serif;margin:24px;color:#132a42;background:#f6f9fb}
+h1{font-size:20px}.note{color:#43566b;font-size:13px}
+.wrap{display:flex;gap:16px;align-items:flex-start}
+.list,.panel{background:#fff;border:1px solid #d7e3ec;border-radius:10px;padding:14px}
+.list{width:340px}.panel{flex:1}
+.task{padding:10px;border:1px solid #e3edf4;border-radius:8px;margin-bottom:8px;cursor:pointer}
+.task:hover{border-color:#275674}.task.sel{border-color:#275674;background:#eef5fa}
+.badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:#fde8e8;color:#9b2226}
+.badge.ok{background:#e2f4e5;color:#1d6b35}
+code{background:#f0f4f8;padding:2px 6px;border-radius:4px}
+button{background:#275674;color:#fff;border:0;border-radius:8px;padding:8px 16px;cursor:pointer}
+button:disabled{background:#9db8c8;cursor:not-allowed}
+.modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35)}
+.modal .box{background:#fff;width:420px;margin:12% auto;padding:18px;border-radius:12px}
+</style></head><body>
+<h1>SQL 任务失败诊断（WrenAI 二次开发原型）</h1>
+<p class="note">演示数据为合成样例。诊断为确定性规则分类，不调用大模型；未知错误转人工，不盲目重跑。重跑前必须预览确认。</p>
+<div class="wrap">
+<div class="list"><h3>今日失败任务</h3><div id="tasks"></div></div>
+<div class="panel" id="panel">点左侧任务查看诊断。</div>
+</div>
+<div class="modal" id="modal"><div class="box">
+<h3>重跑确认</h3><p id="confirmText"></p>
+<button id="confirmBtn">确认重跑</button> <button onclick="closeModal()">取消</button>
+</div></div>
+<script>
+const RULES=[
+["语法错误",["syntax error","mismatched input"],"定位报错行列，修正 SQL 后先在测试环境试跑",false],
+["表/字段不存在",["table not found","column not found","字段不存在"],"核对表/字段是否上线或改名，更新语义层定义后再重跑",false],
+["权限不足",["permission denied","access denied"],"走数据权限申请，授权通过前不要重跑",false],
+["超时/资源",["timeout","out of memory"],"检查数据倾斜与分区裁剪，缩小范围或拆分任务后重跑",true],
+["上游未就绪",["upstream not ready","partition not found"],"等上游分区产出并确认完整后重跑",true],
+["数据质量",["duplicate key","主键重复"],"定位脏数据来源，修复清洗规则后再重跑",false]];
+const TASKS=[
+{name:"dwd_order_di 日分区汇总",err:"Query timeout after 3600s"},
+{name:"dim_user_level 快照",err:"Table not found: dim_user_level_v2"},
+{name:"ads_gmv_dashboard 指标刷新",err:"permission denied for table fin_gmv"},
+{name:"dws_rider_supply 小时任务",err:"upstream not ready: partition 2026-12-22 23:00 missing"},
+{name:"ods_payment_log 清洗",err:"duplicate key value violates unique constraint"},
+{name:"tmp_ad_hoc 分析",err:"unexpected executor crash, no stack"}];
+function diagnose(err){const t=err.toLowerCase();
+ for(const [cat,kws,sug,rerun] of RULES) for(const kw of kws) if(t.includes(kw)) return {cat,kw,sug,rerun,manual:false};
+ return {cat:"未知错误",kw:null,sug:"保留完整日志转人工排查，不要盲目重跑",rerun:false,manual:true};}
+let cur=null;
+const tasksEl=document.getElementById('tasks');
+TASKS.forEach((t,i)=>{const d=document.createElement('div');d.className='task';
+ d.innerHTML=`<b>${t.name}</b> <span class="badge">失败</span><br><small>${t.err}</small>`;
+ d.onclick=()=>{cur=i;document.querySelectorAll('.task').forEach(e=>e.classList.remove('sel'));d.classList.add('sel');show(t);};
+ tasksEl.appendChild(d);});
+function show(t){const d=diagnose(t.err);
+ document.getElementById('panel').innerHTML=`<h3>${t.name}</h3>
+ <p>原始报错：<code>${t.err}</code></p>
+ <p>诊断分类：<b>${d.cat}</b>${d.kw?`（命中规则：<code>${d.kw}</code>）`:"（未命中已知规则）"}</p>
+ <p>处理建议：${d.sug}</p>
+ <p>重跑策略：${d.manual?"转人工，不自动重跑":d.rerun?"可重跑，但必须预览确认":"修复后才可重跑"}</p>
+ <button ${d.rerun?"":"disabled"} onclick="openModal()">预览并确认重跑</button>
+ <span id="status"></span>`;}
+function openModal(){const t=TASKS[cur];const d=diagnose(t.err);
+ document.getElementById('confirmText').textContent=`任务「${t.name}」诊断为${d.cat}。${d.sug}。确认后将进入重跑队列（演示，不真实执行）。`;
+ document.getElementById('modal').style.display='block';}
+function closeModal(){document.getElementById('modal').style.display='none';}
+document.getElementById('confirmBtn').onclick=()=>{closeModal();
+ document.getElementById('status').innerHTML=' <span class="badge ok">已确认，进入重跑队列（演示）</span>';};
+</script></body></html>
